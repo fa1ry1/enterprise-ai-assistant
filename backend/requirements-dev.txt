@@ -1,0 +1,9 @@
+# Enterprise AI Assistant — Backend Development/Test Dependencies
+# Install with:  pip install -r requirements-dev.txt
+
+# Testing framework
+pytest==8.3.4
+pytest-asyncio==0.25.0
+
+# Async HTTP client for ASGI integration testing
+httpx==0.28.1

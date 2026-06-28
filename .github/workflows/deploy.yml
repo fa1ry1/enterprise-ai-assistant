@@ -1,0 +1,85 @@
+name: Deploy
+
+# This workflow builds and pushes the backend and frontend Docker images to the
+# GitHub Container Registry (ghcr.io). It only runs AFTER the CI workflow has
+# completed successfully on the `main` branch, ensuring images are only ever
+# published from passing code.
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+
+# Do not cancel a deploy already in progress; queue subsequent runs instead.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: Build & Push Docker Images
+    runs-on: ubuntu-latest
+    # Only deploy when the triggering CI run succeeded.
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout code (at the commit CI verified)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Export commit SHA
+        run: echo "COMMIT_SHA=${{ github.event.workflow_run.head_sha }}" >> $GITHUB_ENV
+
+      - name: Repository name to lowercase
+        # ghcr.io image paths must be lowercase; github.repository may contain
+        # uppercase characters in the owner/repo name.
+        run: |
+          echo "REPO_LC=$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')" >> $GITHUB_ENV
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # -------------------------------------------------------------------------
+      # Backend image
+      # -------------------------------------------------------------------------
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: docker/backend/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ env.REPO_LC }}/backend:${{ env.COMMIT_SHA }}
+            ghcr.io/${{ env.REPO_LC }}/backend:latest
+          cache-from: type=gha,scope=backend
+          cache-to: type=gha,scope=backend,mode=max
+
+      # -------------------------------------------------------------------------
+      # Frontend image
+      # The named build context "root" exposes the repository root so the
+      # Dockerfile can COPY docker/nginx.conf into the image.
+      # -------------------------------------------------------------------------
+      - name: Build and push frontend image
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: docker/frontend/Dockerfile
+          build-contexts: |
+            root=.
+          push: true
+          tags: |
+            ghcr.io/${{ env.REPO_LC }}/frontend:${{ env.COMMIT_SHA }}
+            ghcr.io/${{ env.REPO_LC }}/frontend:latest
+          cache-from: type=gha,scope=frontend
+          cache-to: type=gha,scope=frontend,mode=max
